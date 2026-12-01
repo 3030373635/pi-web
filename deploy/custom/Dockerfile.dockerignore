@@ -1,0 +1,5 @@
+# 专属构建上下文只保留 Python 锁文件；应用直接来自上游镜像。
+**
+!scripts/
+!scripts/python/
+!scripts/python/requirements.lock

@@ -1,0 +1,23 @@
+# 与根目录 compose.yaml 合并使用，所有相对路径以根目录配置为基准。
+services:
+  pi-web:
+    image: pi-web:custom
+    build:
+      context: .
+      dockerfile: deploy/custom/Dockerfile
+      args:
+        PI_WEB_BASE_IMAGE: ${PI_WEB_BASE_IMAGE:-ghcr.io/agegr/pi-web:0.20.0}
+        PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-latest}
+
+    environment:
+      PLAYWRIGHT_MCP_BROWSER: chromium
+
+    # 完整替换上游端口映射，默认映射到宿主机 30141 端口。
+    ports: !override
+      - "0.0.0.0:${PI_WEB_PORT:-30141}:30141"
+
+    # 完整替换上游挂载，所有持久化数据统一保存到本地 volumes 目录。
+    volumes: !override
+      - ./deploy/custom/volumes/agent-data:/home/node/.pi/agent
+      - ./deploy/custom/volumes/cwd-data:/home/node/pi-cwd
+      - ./deploy/custom/volumes/workspace:/workspace
