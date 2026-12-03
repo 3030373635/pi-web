@@ -81,3 +81,21 @@ test('a verification completed before password reset cannot create a new valid s
   await store.resetPassword('operator', 'a-new-password');
   assert.throws(() => store.createSession(stale.id, 'http://localhost:30141', 3600));
 });
+
+test('concurrent first registrations create exactly one account across database connections', async (t) => {
+  const { store, path } = fixture(t);
+  const second = openStore(path);
+  t.after(() => second.close());
+  const results = await Promise.all([
+    store.createFirstUser('first', 'a-test-password'),
+    second.createFirstUser('second', 'another-test-password'),
+  ]);
+  const created = results.filter(Boolean);
+  assert.equal(created.length, 1);
+  assert.equal((await store.verifyUser(created[0].username,
+    created[0].username === 'first' ? 'a-test-password' : 'another-test-password')).id, created[0].id);
+  assert.equal(await store.createFirstUser('third', 'third-test-password'), undefined);
+  const database = new DatabaseSync(path);
+  assert.equal(database.prepare('SELECT count(*) AS count FROM users').get().count, 1);
+  database.close();
+});

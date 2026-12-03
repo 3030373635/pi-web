@@ -6,7 +6,7 @@ import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { createCaptchaCode, renderCaptcha } from './captcha.mjs';
-import { renderLoginPage } from './page.mjs';
+import { renderAuthPage } from './page.mjs';
 import { createProxy } from './proxy.mjs';
 import { openStore } from './store.mjs';
 
@@ -68,6 +68,14 @@ function requestOrigin(request, publicOrigin) {
   return hostname === 'localhost' || isIP(hostname) ? parsed.origin : undefined;
 }
 
+/** 限制认证完成后的返回地址；@param next 用户传入的目标。@param origin 本实例公共源。 */
+function safeReturnPath(next, origin) {
+  try {
+    const target = new URL(next || '/', origin);
+    return target.origin === origin && target.pathname === '/' ? target.pathname + target.search : '/';
+  } catch { return '/'; }
+}
+
 /** 构建网关；@param options 数据库、上游、公共地址及会话期限。@returns HTTP server 与关闭方法。 */
 export function createGateway(options) {
   const store = openStore(options.databasePath);
@@ -120,7 +128,7 @@ export function createGateway(options) {
     const token = readCookie(request, names.session);
     const user = store.readSession(token, origin);
     const safe = request.method === 'GET' || request.method === 'HEAD';
-    const entryNavigation = safe && ['/', '/login'].includes(url.pathname)
+    const entryNavigation = safe && ['/', '/login', '/register'].includes(url.pathname)
       && request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-fetch-dest'] === 'document';
     if ((!safe && request.headers.origin !== origin)
       || (!entryNavigation && (request.headers['sec-fetch-site'] === 'cross-site'
@@ -137,13 +145,16 @@ export function createGateway(options) {
       if (url.pathname === '/offline.html') return reply(response, 200,
         '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>衡枢离线</title><body><h1>衡枢暂时无法连接</h1><p>请恢复网络连接后重试。</p><a href="/">重新连接</a></body></html>',
         { 'content-type': 'text/html; charset=utf-8' });
-      if (url.pathname === '/login') {
-        if (user) {
-          const next = new URL(url.searchParams.get('next') || '/', origin);
-          return reply(response, 303, '', { location: next.origin === origin && next.pathname === '/' ? next.pathname + next.search : '/' });
-        }
+      if (url.pathname === '/login' || url.pathname === '/register') {
+        const next = safeReturnPath(url.searchParams.get('next'), origin);
+        if (user) return reply(response, 303, '', { location: next });
+        const continuation = next === '/' ? '' : `?next=${encodeURIComponent(next)}`;
+        const registering = url.pathname === '/register';
+        const initialized = store.hasUsers();
+        if (!initialized && !registering) return reply(response, 303, '', { location: '/register' + continuation });
+        if (initialized && registering) return reply(response, 303, '', { location: '/login' + continuation });
         const nonce = randomBytes(18).toString('base64');
-        return reply(response, 200, request.method === 'HEAD' ? '' : renderLoginPage(nonce, store.hasUsers()), {
+        return reply(response, 200, request.method === 'HEAD' ? '' : renderAuthPage(nonce, registering ? 'register' : 'login', next), {
           'content-type': 'text/html; charset=utf-8',
           'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
           'referrer-policy': 'same-origin',
@@ -170,6 +181,30 @@ export function createGateway(options) {
       if (!challenge) return reply(response, 429, { error: 'RATE_LIMITED' }, { 'retry-after': '60' });
       return reply(response, 201, await renderCaptcha(answer),
         { 'content-type': 'image/png', 'set-cookie': cookie(names.challenge, challenge, 180, origin) });
+    }
+
+    if (url.pathname === '/auth/users') {
+      if (request.method !== 'POST') return reply(response, 405, { error: 'METHOD_NOT_ALLOWED' }, { allow: 'POST' });
+      if (store.hasUsers()) return reply(response, 409, { error: 'REGISTRATION_CLOSED' });
+      const form = await readForm(request);
+      if (!form) return reply(response, 400, { error: 'INVALID_FORM' });
+      if (!form.get('password') || form.get('password') !== form.get('confirmation')) {
+        return reply(response, 422, { error: 'INVALID_CREDENTIALS' });
+      }
+      if (checks >= 4) return reply(response, 429, { error: 'RATE_LIMITED' }, { 'retry-after': '1' });
+      checks++;
+      let created;
+      try {
+        created = await store.createFirstUser(form.get('username'), form.get('password'));
+      } catch (error) {
+        if (error instanceof TypeError) return reply(response, 422, { error: 'INVALID_CREDENTIALS' });
+        throw error;
+      } finally { checks--; }
+      if (!created) return reply(response, 409, { error: 'REGISTRATION_CLOSED' });
+      const session = store.createSession(created.id, origin, sessionSeconds);
+      return reply(response, 201, { username: created.username }, {
+        'set-cookie': cookie(names.session, session, sessionSeconds, origin),
+      });
     }
 
     if (url.pathname === '/auth/sessions' && request.method === 'POST') {
@@ -212,7 +247,7 @@ export function createGateway(options) {
     if (!user) {
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_next/')) return reply(response, 401, { error: 'AUTHENTICATION_REQUIRED' });
       const next = url.pathname === '/' && url.search ? `?next=${encodeURIComponent('/' + url.search)}` : '';
-      return reply(response, 303, '', { location: '/login' + next });
+      return reply(response, 303, '', { location: (store.hasUsers() ? '/login' : '/register') + next });
     }
     proxy.forward(request, response, { token, origin });
   }

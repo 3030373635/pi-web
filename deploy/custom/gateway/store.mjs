@@ -24,10 +24,10 @@ async function hashPassword(password, salt) {
 /** 校验新账号；@param username 登录名。@param password 仅在内存处理的密码。 */
 async function preparePassword(username, password) {
   if (typeof username !== 'string' || username.trim() !== username || !username || username.length > 80) {
-    throw new Error('用户名须为 1–80 个字符，首尾不能有空格');
+    throw new TypeError('用户名须为 1–80 个字符，首尾不能有空格');
   }
   if (typeof password !== 'string' || [...password].length < 8 || Buffer.byteLength(password) > 1024) {
-    throw new Error('密码至少 8 个字符，最多 1024 个 UTF-8 字节');
+    throw new TypeError('密码至少 8 个字符，最多 1024 个 UTF-8 字节');
   }
   const salt = randomBytes(16);
   const hash = await hashPassword(password, salt);
@@ -66,6 +66,18 @@ export function openStore(databasePath) {
       const hash = await preparePassword(username, password);
       database.prepare('INSERT INTO users VALUES (?, ?, ?, ?)')
         .run(randomBytes(16).toString('hex'), username, hash, Date.now());
+    },
+
+    /** 首次网页注册；@param username 登录名。@param password 新密码。@returns 新账号，已有账号时返回 undefined。 */
+    async createFirstUser(username, password) {
+      if (this.hasUsers()) return undefined;
+      const hash = await preparePassword(username, password);
+      const user = { id: randomBytes(16).toString('hex'), username };
+      // 判空与插入在同一 SQL 语句完成，防止不同请求或 CLI 并发创建多个首个账号。
+      const result = database.prepare(`INSERT INTO users (id, username, password_hash, created_at)
+        SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`)
+        .run(user.id, username, hash, Date.now());
+      return result.changes === 1 ? user : undefined;
     },
 
     /** 重置密码并撤销所有会话；@param username 已有登录名。@param password 新密码。 */
