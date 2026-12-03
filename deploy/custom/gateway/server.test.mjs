@@ -10,7 +10,7 @@ import { openStore } from './store.mjs';
 import { cookieNames, createGateway } from './server.mjs';
 
 /** 启动真实上游及网关；@param t 测试上下文。@param options 网关参数覆盖。 */
-async function fixture(t, options = {}) {
+async function fixture(t, { initialized = true, ...options } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'hengshu-http-'));
   const path = join(directory, 'auth.sqlite');
   const upstream = createServer(async (request, response) => {
@@ -58,7 +58,7 @@ async function fixture(t, options = {}) {
   await once(gateway.server, 'listening');
   const origin = `http://127.0.0.1:${gateway.server.address().port}`;
   store = openStore(path);
-  await store.createUser('operator', 'a-test-password');
+  if (initialized) await store.createUser('operator', 'a-test-password');
   /** 通过正式接口登录；@param password 测试密码。 */
   async function login(password = 'a-test-password') {
     const challenge = store.createChallenge('0123', origin, 180);
@@ -116,6 +116,77 @@ test('new logins expire after 30 days in both the browser and the database', asy
   database.close();
   assert.ok(expiresAt >= before + 2_592_000_000);
   assert.ok(expiresAt <= after + 2_592_000_000);
+});
+
+test('an empty account database offers web registration and preserves the return target', async (t) => {
+  const { origin } = await fixture(t, { initialized: false });
+  const entry = await fetch(`${origin}/?session=chat-1`, { redirect: 'manual' });
+  const destination = new URL(entry.headers.get('location'), origin);
+  assert.equal(destination.pathname, '/register');
+  assert.equal(destination.searchParams.get('next'), '/?session=chat-1');
+  const login = await fetch(`${origin}/login`, { redirect: 'manual' });
+  assert.equal(login.status, 303);
+  assert.equal(new URL(login.headers.get('location'), origin).pathname, '/register');
+  const page = await fetch(`${origin}/register`);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /创建首个账号/);
+  assert.match(html, /name="confirmation"/);
+  assert.match(html, /action="\/auth\/users"/);
+});
+
+test('first web registration signs in for 30 days and then closes registration', async (t) => {
+  const { origin, store } = await fixture(t, { initialized: false });
+  const credentials = { username: 'first', password: 'a-test-password', confirmation: 'a-test-password' };
+  const response = await fetch(`${origin}/auth/users`, {
+    method: 'POST', headers: { origin }, body: new URLSearchParams(credentials),
+  });
+  assert.equal(response.status, 201);
+  const cookie = response.headers.getSetCookie().find((value) => value.startsWith(cookieNames(origin).session + '='));
+  assert.match(cookie, /; Max-Age=2592000;/);
+  assert.equal((await (await fetch(`${origin}/auth/sessions/current`, { headers: { cookie } })).json()).username, 'first');
+  assert.equal((await store.verifyUser('first', 'a-test-password')).username, 'first');
+  const closedPage = await fetch(`${origin}/register`, { redirect: 'manual' });
+  assert.equal(closedPage.status, 303);
+  assert.equal(new URL(closedPage.headers.get('location'), origin).pathname, '/login');
+  const second = await fetch(`${origin}/auth/users`, {
+    method: 'POST', headers: { origin }, body: new URLSearchParams({ ...credentials, username: 'second' }),
+  });
+  assert.equal(second.status, 409);
+  assert.equal(await store.verifyUser('second', 'a-test-password'), undefined);
+});
+
+test('first registration rejects cross-site requests and invalid passwords without creating users', async (t) => {
+  const { origin, store } = await fixture(t, { initialized: false });
+  const unsupported = await fetch(`${origin}/auth/users`);
+  assert.equal(unsupported.status, 405);
+  assert.equal(unsupported.headers.get('allow'), 'POST');
+  const credentials = { username: 'first', password: 'a-test-password', confirmation: 'a-test-password' };
+  assert.equal((await fetch(`${origin}/auth/users`, { method: 'POST', headers: { origin: 'https://evil.test' },
+    body: new URLSearchParams(credentials) })).status, 403);
+  for (const values of [
+    { ...credentials, confirmation: 'different-password' },
+    { username: 'first', password: 'short', confirmation: 'short' },
+    { ...credentials, username: ' first' },
+  ]) {
+    assert.equal((await fetch(`${origin}/auth/users`, {
+      method: 'POST', headers: { origin }, body: new URLSearchParams(values),
+    })).status, 422);
+    assert.equal(store.hasUsers(), false);
+  }
+});
+
+test('simultaneous first registration requests cannot open multiple accounts', async (t) => {
+  const { origin, databasePath } = await fixture(t, { initialized: false });
+  const responses = await Promise.all(['first', 'second', 'third'].map((username) => fetch(`${origin}/auth/users`, {
+    method: 'POST', headers: { origin },
+    body: new URLSearchParams({ username, password: 'a-test-password', confirmation: 'a-test-password' }),
+  })));
+  assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409, 409]);
+  const database = new DatabaseSync(databasePath);
+  assert.equal(database.prepare('SELECT count(*) AS count FROM users').get().count, 1);
+  assert.equal(database.prepare('SELECT count(*) AS count FROM sessions').get().count, 1);
+  database.close();
 });
 
 test('forged origins and hosts fail, cookies are isolated by authority', async (t) => {

@@ -158,6 +158,8 @@
       const error = document.getElementById('error')
       const submit = document.getElementById('submit')
       const password = document.getElementById('password')
+      // 登录与首次注册共用服务端校验后的返回路径。
+      const returnPath = decodeURIComponent("HENGSHU_RETURN_PATH")
 
       /**
        * Connect an input to its own password visibility control.
@@ -248,9 +250,7 @@
         try {
           const response = await fetch(form.action, { method: 'POST', body })
           if (response.ok) {
-            // 仅允许返回本实例的根页面与会话查询，禁止外站或其他路径跳转。
-            const target = new URL(new URLSearchParams(window.location.search).get('next') || '/', window.location.origin)
-            window.location.replace(target.origin === window.location.origin && target.pathname === '/' ? target.href : '/')
+            window.location.replace(returnPath)
             return
           }
           const failure = response.status === 401 ? await response.json() : undefined
