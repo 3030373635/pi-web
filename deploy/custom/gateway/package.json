@@ -1,0 +1,8 @@
+{
+  "name": "hengshu-docker-gateway",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.7.0 <25" },
+  "scripts": { "start": "node server.mjs", "test": "node --test *.test.mjs" },
+  "dependencies": { "sharp": "0.35.5" }
+}

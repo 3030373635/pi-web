@@ -1,35 +1,69 @@
-# 与根目录 compose.yaml 合并使用，所有相对路径以根目录配置为基准。
+# 自定义部署独立启动，避免根 Compose 的旧密码插值影响网关认证。
+name: pi-web
 services:
   pi-web:
     image: pi-web:custom
     build:
-      context: .
+      context: ../..
       dockerfile: deploy/custom/Dockerfile
       args:
         PI_WEB_BASE_IMAGE: ${PI_WEB_BASE_IMAGE:-ghcr.io/agegr/pi-web:0.21.0}
         PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-latest}
 
+    restart: unless-stopped
     environment:
+      PORT: "30141"
+      PI_WEB_HOSTNAME: 0.0.0.0
+      PI_WEB_NO_OPEN: "1"
+      PI_CODING_AGENT_DIR: /home/node/.pi/agent
+      # 后端仅通过 Compose 网络访问，浏览器认证由网关负责。
+      PI_WEB_PASSWORD: ""
+      PI_WEB_ALLOWED_HOSTS: pi-web
+      PI_WEB_APP_NAME: 衡枢
+      PI_WEB_SKIP_VERSION_CHECK: "1"
       PLAYWRIGHT_MCP_BROWSER: chromium
-
-    # 完整替换上游端口映射，默认映射到宿主机 30141 端口。
-    ports: !override
-      - "0.0.0.0:${PI_WEB_PORT:-30141}:30141"
-
-    # 完整替换上游挂载，所有持久化数据统一保存到本地 volumes 目录。
-    volumes: !override
+    expose:
+      - "30141"
+    # 数据目录必须预先创建，避免 Docker 自动创建为 root 所有的目录。
+    volumes:
       - type: bind
-        source: ./deploy/custom/volumes/agent-data
+        source: ./volumes/agent-data
         target: /home/node/.pi/agent
         bind:
           create_host_path: false
       - type: bind
-        source: ./deploy/custom/volumes/cwd-data
+        source: ./volumes/cwd-data
         target: /home/node/pi-cwd
         bind:
           create_host_path: false
       - type: bind
-        source: ./deploy/custom/volumes/workspace
+        source: ./volumes/workspace
         target: /workspace
         bind:
           create_host_path: false
+
+  gateway:
+    image: hengshu-gateway:custom
+    build:
+      context: ./gateway
+    restart: unless-stopped
+    init: true
+    depends_on:
+      pi-web:
+        condition: service_healthy
+    environment:
+      HENGSHU_UPSTREAM: http://pi-web:30141
+      # 留空时接受 localhost 和 IP；域名或 HTTPS 入口需显式配置公共源。
+      HENGSHU_PUBLIC_ORIGIN: ${HENGSHU_PUBLIC_ORIGIN:-}
+      HENGSHU_SESSION_SECONDS: ${HENGSHU_SESSION_SECONDS:-2592000}
+    ports:
+      - "${HENGSHU_BIND_ADDRESS:-0.0.0.0}:${PI_WEB_PORT:-30141}:30141"
+    volumes:
+      - ./volumes/auth-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
