@@ -9,6 +9,7 @@ pypdf
 pdfplumber
 reportlab
 pypdfium2
+pypandoc_binary
 
 # 图片、数值和表格数据处理能力。
 pillow

@@ -40,6 +40,7 @@ docker build -f deploy/custom/Dockerfile -t pi-web:custom .
 - LibreOffice，以及中文和拉丁字体，可无界面转换 Word、Excel、PowerPoint 文档。
 - Python 3.12，默认 `python`、`python3`、`pip` 和 `pip3` 指向 `/opt/python` 虚拟环境。登录 shell 也会使用这一环境。
 - pip 包复用 `scripts/python/requirements.lock`，与此前离线包保持相同版本，覆盖 Office、PDF、图片、NumPy、pandas、requests、Beautiful Soup 和相关依赖。
+- `pypandoc_binary` 自带 Pandoc，可通过 `import pypandoc` 转换 Markdown、HTML、Word 等文档。
 - 全局 `@playwright/cli@latest`，以及通过 `playwright-cli install-browser chromium --with-deps` 安装的 Chromium、无头 shell 和系统依赖。浏览器位于 `/opt/playwright-browsers`，普通 `node` 用户可直接使用。
 
 在容器中可运行 `playwright-cli open about:blank --browser=chromium`。
