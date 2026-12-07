@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: deploy/custom/Dockerfile
       args:
-        PI_WEB_BASE_IMAGE: ${PI_WEB_BASE_IMAGE:-ghcr.io/agegr/pi-web:0.20.0}
+        PI_WEB_BASE_IMAGE: ${PI_WEB_BASE_IMAGE:-ghcr.io/agegr/pi-web:0.21.0}
         PLAYWRIGHT_CLI_VERSION: ${PLAYWRIGHT_CLI_VERSION:-latest}
 
     environment:
@@ -18,6 +18,18 @@ services:
 
     # 完整替换上游挂载，所有持久化数据统一保存到本地 volumes 目录。
     volumes: !override
-      - ./deploy/custom/volumes/agent-data:/home/node/.pi/agent
-      - ./deploy/custom/volumes/cwd-data:/home/node/pi-cwd
-      - ./deploy/custom/volumes/workspace:/workspace
+      - type: bind
+        source: ./deploy/custom/volumes/agent-data
+        target: /home/node/.pi/agent
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/custom/volumes/cwd-data
+        target: /home/node/pi-cwd
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/custom/volumes/workspace
+        target: /workspace
+        bind:
+          create_host_path: false
