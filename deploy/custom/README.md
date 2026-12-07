@@ -13,10 +13,11 @@ docker compose -f compose.yaml -f deploy/custom/compose.yaml up --build -d
 
 自定义配置覆盖镜像名、构建参数和挂载列表，沿用上游的端口、密码等环境配置。镜像名为 `pi-web:custom`，浏览器访问 `http://localhost:30141`。
 
-单独构建镜像：
+单独构建镜像时必须显式传入基础镜像；`docker build` 不会读取 Compose 配置或根目录 `.env`：
 
 ```sh
-docker build -f deploy/custom/Dockerfile -t pi-web:custom .
+docker build -f deploy/custom/Dockerfile -t pi-web:custom \
+  --build-arg PI_WEB_BASE_IMAGE=ghcr.io/agegr/pi-web:0.20.0 .
 ```
 
 ## 数据目录
@@ -47,7 +48,7 @@ docker build -f deploy/custom/Dockerfile -t pi-web:custom .
 
 ## 缓存与升级
 
-默认基础镜像为 `ghcr.io/agegr/pi-web:0.20.0`。应用直接复用上游发布的构建产物，不执行 `npm ci` 或 Next.js 编译；本地前后端源码的修改不会进入这个增强镜像。
+基础镜像的默认值统一在 `deploy/custom/compose.yaml` 中设置，当前为 `ghcr.io/agegr/pi-web:0.20.0`；Dockerfile 仅接收 `PI_WEB_BASE_IMAGE` 构建参数。应用直接复用上游发布的构建产物，不执行 `npm ci` 或 Next.js 编译；本地前后端源码的修改不会进入这个增强镜像。
 
 Python 依赖独立构建，npm、pip 和 apt 下载使用 BuildKit 缓存。修改 Python 锁文件不会使浏览器安装层失效。专属 `Dockerfile.dockerignore` 只允许 Python 锁文件进入构建上下文，源码、本地依赖、离线包和凭据均不会被发送。
 

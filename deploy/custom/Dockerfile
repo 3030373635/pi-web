@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-ARG PI_WEB_BASE_IMAGE=ghcr.io/agegr/pi-web:0.20.0
+# 基础镜像由 Compose 的构建参数传入；单独构建时必须显式提供。
+ARG PI_WEB_BASE_IMAGE
 
 # Python 3.12 与离线包共用锁文件，独立安装，更新应用镜像时可复用这一阶段。
 FROM python:3.12-slim-bookworm AS python-runtime
